@@ -24,6 +24,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
@@ -64,7 +65,10 @@ public class PlayerActivity extends AppCompatActivity {
 
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true);
-        local = new ExoPlayer.Builder(this)
+        // Telefonda çözücüsü olmayan sesler (AC-3, E-AC-3, DTS, MP2) FFmpeg ile çözülür.
+        local = new ExoPlayer.Builder(this, new DefaultRenderersFactory(this)
+                        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                        .setEnableDecoderFallback(true))
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(
                         new DefaultDataSource.Factory(this, http)))
                 .build();
