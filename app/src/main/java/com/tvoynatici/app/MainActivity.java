@@ -2,11 +2,15 @@ package com.tvoynatici.app;
 
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
@@ -14,6 +18,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.Spinner;
@@ -30,8 +35,9 @@ import java.util.concurrent.Callable;
 
 public class MainActivity extends AppCompatActivity {
     private static final String ALL = "Tümü";
+    private static final int ACCENT = 0xFFE5484D;
+    private static final int CARD = 0xFF24243A;
     private static final String FAVORITES = "⭐ Favoriler";
-    private static final String RECENT = "🕘 Son izlenenler";
     private static final Locale TR = new Locale("tr", "TR");
 
     private List<Channel> channels = new ArrayList<>();
@@ -44,16 +50,21 @@ public class MainActivity extends AppCompatActivity {
     private Button update;
     private final Button[] tabs = new Button[3];
     private int kind;
+    private LinearLayout recentBox;
+    private LinearLayout recentRow;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout root = column();
+        root.setBackgroundColor(0xFF0F0F17);
         root.setPadding(dp(12), dp(12), dp(12), 0);
 
         TextView title = new TextView(this);
         title.setText("📺 TV Oynatıcı");
         title.setTextSize(24);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.WHITE);
         root.addView(title);
 
         update = button("⬇️ Yeni sürüm hazır, indir", v -> open(Update.download()));
@@ -70,9 +81,24 @@ public class MainActivity extends AppCompatActivity {
         for (int i = 0; i < 3; i++) {
             int value = i;
             tabs[i] = button(labels[i], v -> pickKind(value));
-            tabs[i].setAlpha(i == 0 ? 1f : 0.45f);
-            kinds.addView(tabs[i], new LinearLayout.LayoutParams(0, -2, 1));
+            paint(tabs[i], i == 0 ? ACCENT : CARD);
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(0, -2, 1);
+            place.setMargins(dp(3), dp(4), dp(3), dp(4));
+            kinds.addView(tabs[i], place);
         }
+        recentBox = column();
+        TextView heading = new TextView(this);
+        heading.setText("🕘 Son oynatılanlar");
+        heading.setTextSize(16);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        heading.setPadding(0, dp(8), 0, dp(6));
+        recentBox.addView(heading);
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        recentRow = new LinearLayout(this);
+        scroll.addView(recentRow);
+        recentBox.addView(scroll);
+        root.addView(recentBox);
         root.addView(kinds);
 
         group = new Spinner(this);
@@ -142,6 +168,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         filter();
+        fillRecent();
         new Thread(() -> {
             Update.check(this);
             runOnUiThread(() -> update.setVisibility(
@@ -235,6 +262,7 @@ public class MainActivity extends AppCompatActivity {
                     Store.forget(this);
                     channels = new ArrayList<>();
                     fillGroups();
+                    fillRecent();
                 })
                 .setNegativeButton("Vazgeç", null)
                 .show();
@@ -286,7 +314,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void pickKind(int value) {
         kind = value;
-        for (int i = 0; i < tabs.length; i++) tabs[i].setAlpha(i == kind ? 1f : 0.45f);
+        for (int i = 0; i < tabs.length; i++) paint(tabs[i], i == kind ? ACCENT : CARD);
         fillGroups();
     }
 
@@ -314,7 +342,6 @@ public class MainActivity extends AppCompatActivity {
         Set<String> names = new LinkedHashSet<>();
         names.add(ALL);
         names.add(FAVORITES);
-        names.add(RECENT);
         for (Channel ch : channels) if (ch.kind == kind) names.add(ch.group);
         groups.clear();
         groups.addAll(names);
@@ -327,21 +354,50 @@ public class MainActivity extends AppCompatActivity {
         String selected = group.getSelectedItem() == null ? ALL : (String) group.getSelectedItem();
         String text = search.getText().toString().trim().toLowerCase(TR);
         Set<String> favorites = Store.favorites(this);
-        List<String> recent = Store.recent(this);
         shown.clear();
         for (Channel ch : channels) {
             boolean in = selected.equals(ALL)
                     || (selected.equals(FAVORITES) ? favorites.contains(ch.url)
-                    : selected.equals(RECENT) ? recent.contains(ch.url) : ch.group.equals(selected));
+                    : ch.group.equals(selected));
             if (in && ch.kind == kind && ch.name.toLowerCase(TR).contains(text)) shown.add(ch);
-        }
-        if (selected.equals(RECENT)) {
-            shown.sort((a, b) -> recent.indexOf(a.url) - recent.indexOf(b.url));
         }
         adapter.notifyDataSetChanged();
         info.setText(channels.isEmpty()
                 ? "Henüz liste yok. Kendi yasal hesabını ya da M3U listeni ekle."
                 : shown.size() + " içerik · favori için basılı tut");
+    }
+
+    private void fillRecent() {
+        List<Channel> recent = Store.recent(this);
+        recentBox.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
+        recentRow.removeAllViews();
+        for (int i = 0; i < recent.size(); i++) {
+            Channel ch = recent.get(i);
+            int position = i;
+            String icon = ch.kind == Channel.MOVIE ? "🎬" : ch.kind == Channel.SERIES ? "🎞️" : "📺";
+            Button card = button(icon + "\n" + ch.name, v -> play(recent, position));
+            card.setMaxLines(3);
+            card.setEllipsize(TextUtils.TruncateAt.END);
+            paint(card, CARD);
+            card.setOnLongClickListener(v -> {
+                Store.unwatched(this, ch.url);
+                fillRecent();
+                toast("Son oynatılanlardan çıkarıldı");
+                return true;
+            });
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(130), dp(96));
+            place.setMarginEnd(dp(8));
+            recentRow.addView(card, place);
+        }
+    }
+
+    private void paint(Button b, int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(14));
+        b.setBackground(shape);
+        b.setTextColor(Color.WHITE);
+        b.setPadding(dp(10), dp(8), dp(10), dp(8));
     }
 
     private void open(Intent intent) {

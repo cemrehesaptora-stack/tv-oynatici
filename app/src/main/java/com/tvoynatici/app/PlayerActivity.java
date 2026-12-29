@@ -139,7 +139,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void play() {
         Channel ch = current();
         triedHls = false;
-        Store.watched(this, ch.url);
+        Store.watched(this, ch);
         String path = ch.url.split("\\?")[0].toLowerCase();
         String type = path.endsWith(".m3u8") ? MimeTypes.APPLICATION_M3U8
                 : path.endsWith(".mpd") ? MimeTypes.APPLICATION_MPD

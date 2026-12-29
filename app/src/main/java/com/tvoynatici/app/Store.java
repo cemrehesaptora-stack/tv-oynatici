@@ -14,10 +14,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /** Liste dosyası, favoriler ve son izlenenler; hepsi yalnız telefonda. */
 class Store {
@@ -104,7 +106,7 @@ class Store {
 
     static void forget(Context c) {
         prefs(c).edit().remove("source").remove("server").remove("user").remove("pass")
-                .remove("link").remove("fav").remove("recent").apply();
+                .remove("link").remove("fav").remove("recent2").apply();
         file(c).delete();
     }
 
@@ -120,16 +122,45 @@ class Store {
         return added;
     }
 
-    static List<String> recent(Context c) {
-        String text = prefs(c).getString("recent", "");
-        return text.isEmpty() ? new ArrayList<>() : new ArrayList<>(Arrays.asList(text.split("\n")));
+    /** En son oynatılan 20 içerik, en yenisi başta. */
+    static List<Channel> recent(Context c) {
+        List<Channel> list = new ArrayList<>();
+        try {
+            JSONArray saved = new JSONArray(prefs(c).getString("recent2", "[]"));
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject o = saved.getJSONObject(i);
+                list.add(new Channel(o.getString("name"), o.getString("group"),
+                        o.getString("url"), o.getInt("kind")));
+            }
+        } catch (JSONException e) {
+            android.util.Log.e("tv", "recent", e);
+        }
+        return list;
     }
 
-    static void watched(Context c, String url) {
-        List<String> list = recent(c);
-        list.remove(url);
-        list.add(0, url);
-        prefs(c).edit().putString("recent",
-                String.join("\n", list.subList(0, Math.min(20, list.size())))).apply();
+    static void watched(Context c, Channel channel) {
+        List<Channel> list = recent(c);
+        list.removeIf(x -> x.url.equals(channel.url));
+        list.add(0, channel);
+        keep(c, list.subList(0, Math.min(20, list.size())));
+    }
+
+    static void unwatched(Context c, String url) {
+        List<Channel> list = recent(c);
+        list.removeIf(x -> x.url.equals(url));
+        keep(c, list);
+    }
+
+    private static void keep(Context c, List<Channel> list) {
+        JSONArray out = new JSONArray();
+        try {
+            for (Channel ch : list) {
+                out.put(new JSONObject().put("name", ch.name).put("group", ch.group)
+                        .put("url", ch.url).put("kind", ch.kind));
+            }
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        prefs(c).edit().putString("recent2", out.toString()).apply();
     }
 }
