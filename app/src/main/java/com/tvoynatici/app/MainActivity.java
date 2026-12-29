@@ -138,6 +138,9 @@ public class MainActivity extends AppCompatActivity {
         };
         ListView list = new ListView(this);
         list.setAdapter(adapter);
+        // Uzun listede sağ kenardan sürükleyerek hızlı kaydırma.
+        list.setFastScrollEnabled(true);
+        list.setFastScrollAlwaysVisible(true);
         list.setOnItemClickListener((p, v, i, id) -> {
             Channel ch = shown.get(i);
             if (ch.url.startsWith("xtream-series://")) openSeries(ch);
