@@ -90,6 +90,7 @@ public class PlayerActivity extends AppCompatActivity {
         view.setPlayer(local);
         view.setShowNextButton(false);
         view.setShowPreviousButton(false);
+        view.setShowSubtitleButton(true);
         root.addView(view);
 
         top = new LinearLayout(this);

@@ -30,6 +30,11 @@ class Playback {
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
+        // Yayında altyazı varsa kendiliğinden açılır; Türkçesi tercih edilir.
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setPreferredTextLanguage("tr")
+                .setSelectUndeterminedTextLanguage(true)
+                .build());
         return player;
     }
 }

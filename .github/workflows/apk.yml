@@ -32,4 +32,4 @@ jobs:
         if: env.KEYSTORE != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "apk-$GITHUB_RUN_NUMBER" app/build/outputs/apk/debug/app-debug.apk --title "Surum 6" --notes "TV Oynatici" --latest
+        run: gh release create "apk-$GITHUB_RUN_NUMBER" app/build/outputs/apk/debug/app-debug.apk --title "Surum 7" --notes "TV Oynatici" --latest
