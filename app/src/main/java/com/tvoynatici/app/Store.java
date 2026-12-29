@@ -130,7 +130,7 @@ class Store {
             for (int i = 0; i < saved.length(); i++) {
                 JSONObject o = saved.getJSONObject(i);
                 list.add(new Channel(o.getString("name"), o.getString("group"),
-                        o.getString("url"), o.getInt("kind")));
+                        o.getString("url"), o.getInt("kind"), o.optString("logo")));
             }
         } catch (JSONException e) {
             android.util.Log.e("tv", "recent", e);
@@ -156,7 +156,7 @@ class Store {
         try {
             for (Channel ch : list) {
                 out.put(new JSONObject().put("name", ch.name).put("group", ch.group)
-                        .put("url", ch.url).put("kind", ch.kind));
+                        .put("url", ch.url).put("kind", ch.kind).put("logo", ch.logo));
             }
         } catch (JSONException e) {
             throw new IllegalStateException(e);

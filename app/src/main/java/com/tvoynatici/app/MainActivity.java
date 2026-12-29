@@ -12,6 +12,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -19,12 +20,14 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
+import com.bumptech.glide.Glide;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -123,16 +126,17 @@ public class MainActivity extends AppCompatActivity {
         info = new TextView(this);
         root.addView(info);
 
-        adapter = new ArrayAdapter<Channel>(this, android.R.layout.simple_list_item_2,
-                android.R.id.text1, shown) {
+        adapter = new ArrayAdapter<Channel>(this, 0, shown) {
             @Override
             public View getView(int i, View old, ViewGroup parent) {
-                View row = super.getView(i, old, parent);
+                LinearLayout row = old == null ? newRow() : (LinearLayout) old;
                 Channel ch = shown.get(i);
                 boolean favorite = Store.favorites(getContext()).contains(ch.url);
-                ((TextView) row.findViewById(android.R.id.text1))
-                        .setText((favorite ? "⭐ " : "") + ch.name);
-                ((TextView) row.findViewById(android.R.id.text2)).setText(ch.group);
+                ImageView logo = (ImageView) row.getChildAt(0);
+                LinearLayout texts = (LinearLayout) row.getChildAt(1);
+                ((TextView) texts.getChildAt(0)).setText((favorite ? "⭐ " : "") + ch.name);
+                ((TextView) texts.getChildAt(1)).setText(ch.group);
+                showLogo(logo, ch);
                 return row;
             }
         };
@@ -370,6 +374,31 @@ public class MainActivity extends AppCompatActivity {
                 : shown.size() + " içerik · favori için basılı tut");
     }
 
+    private LinearLayout newRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), dp(24), dp(8));
+        row.addView(new ImageView(this), new LinearLayout.LayoutParams(dp(56), dp(44)));
+        LinearLayout texts = column();
+        texts.setPadding(dp(12), 0, 0, 0);
+        TextView name = new TextView(this);
+        name.setTextSize(17);
+        name.setTextColor(Color.WHITE);
+        texts.addView(name);
+        TextView group = new TextView(this);
+        group.setTextSize(13);
+        texts.addView(group);
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        return row;
+    }
+
+    /** Logo yoksa ya da açılamazsa uygulama simgesi görünür. */
+    private void showLogo(ImageView target, Channel ch) {
+        Glide.with(this).load(ch.logo.isEmpty() ? null : ch.logo)
+                .placeholder(R.drawable.ic).error(R.drawable.ic).fallback(R.drawable.ic)
+                .fitCenter().into(target);
+    }
+
     private void fillRecent() {
         List<Channel> recent = Store.recent(this);
         recentBox.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
@@ -377,18 +406,31 @@ public class MainActivity extends AppCompatActivity {
         for (int i = 0; i < recent.size(); i++) {
             Channel ch = recent.get(i);
             int position = i;
-            String icon = ch.kind == Channel.MOVIE ? "🎬" : ch.kind == Channel.SERIES ? "🎞️" : "📺";
-            Button card = button(icon + "\n" + ch.name, v -> play(recent, position));
-            card.setMaxLines(3);
-            card.setEllipsize(TextUtils.TruncateAt.END);
-            paint(card, CARD);
+            LinearLayout card = column();
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            card.setPadding(dp(8), dp(8), dp(8), dp(8));
+            GradientDrawable shape = new GradientDrawable();
+            shape.setColor(CARD);
+            shape.setCornerRadius(dp(14));
+            card.setBackground(shape);
+            card.setOnClickListener(v -> play(recent, position));
+            ImageView logo = new ImageView(this);
+            showLogo(logo, ch);
+            card.addView(logo, new LinearLayout.LayoutParams(-1, dp(44)));
+            TextView name = new TextView(this);
+            name.setText(ch.name);
+            name.setTextColor(Color.WHITE);
+            name.setGravity(Gravity.CENTER);
+            name.setMaxLines(2);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(name);
             card.setOnLongClickListener(v -> {
                 Store.unwatched(this, ch.url);
                 fillRecent();
                 toast("Son oynatılanlardan çıkarıldı");
                 return true;
             });
-            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(130), dp(96));
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(130), dp(108));
             place.setMarginEnd(dp(8));
             recentRow.addView(card, place);
         }

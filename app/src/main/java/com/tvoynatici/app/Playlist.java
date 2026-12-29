@@ -13,6 +13,7 @@ class Playlist {
     private static final Pattern GROUP = Pattern.compile("group-title=\"([^\"]*)\"");
     private static final Pattern KIND = Pattern.compile("kind=\"(live|movie|series)\"");
     static final String OTHER = "Diğer";
+    private static final Pattern LOGO = Pattern.compile("tvg-logo=\"([^\"]*)\"");
 
     /** İsim, tırnak dışındaki ilk virgülden sonra gelir. */
     private static int comma(String line) {
@@ -42,6 +43,7 @@ class Playlist {
         String name = null;
         String group = null;
         String declared = null;
+        String logo = "";
         for (String line = in.readLine(); line != null; line = in.readLine()) {
             line = line.replace("\uFEFF", "").trim();
             if (line.startsWith("#EXTINF")) {
@@ -50,6 +52,8 @@ class Playlist {
                 Matcher k = KIND.matcher(line);
                 declared = k.find() ? k.group(1) : null;
                 int comma = comma(line);
+                Matcher l = LOGO.matcher(line);
+                logo = l.find() ? l.group(1).trim() : "";
                 name = comma < 0 ? "" : line.substring(comma + 1).trim();
             } else if (line.startsWith("#EXTGRP:")) {
                 group = line.substring(8).trim();
@@ -57,11 +61,12 @@ class Playlist {
                 if (name != null && line.contains("://")) {
                     channels.add(new Channel(name.isEmpty() ? "Kanal " + (channels.size() + 1) : name,
                             group == null || group.isEmpty() ? OTHER : group, line,
-                            kind(declared, line)));
+                            kind(declared, line), logo));
                 }
                 name = null;
                 group = null;
                 declared = null;
+                logo = "";
             }
         }
         return channels;

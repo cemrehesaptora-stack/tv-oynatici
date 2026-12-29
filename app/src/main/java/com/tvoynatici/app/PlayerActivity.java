@@ -1,6 +1,11 @@
 package com.tvoynatici.app;
 
+import android.app.PictureInPictureParams;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.util.Rational;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -14,6 +19,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.lifecycle.Lifecycle;
 import androidx.media3.cast.CastPlayer;
 import androidx.media3.cast.SessionAvailabilityListener;
 import androidx.media3.common.C;
@@ -22,11 +28,7 @@ import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
-import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.TrackSelectionDialogBuilder;
 import androidx.mediarouter.app.MediaRouteButton;
@@ -45,6 +47,8 @@ public class PlayerActivity extends AppCompatActivity {
     private PlayerView view;
     private TextView title;
     private boolean triedHls;
+    private LinearLayout top;
+    private Player.Listener errors;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -63,16 +67,8 @@ public class PlayerActivity extends AppCompatActivity {
         bars.setSystemBarsBehavior(
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
 
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true);
-        // Telefonda çözücüsü olmayan sesler (AC-3, E-AC-3, DTS, MP2) FFmpeg ile çözülür.
-        local = new ExoPlayer.Builder(this, new DefaultRenderersFactory(this)
-                        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-                        .setEnableDecoderFallback(true))
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(
-                        new DefaultDataSource.Factory(this, http)))
-                .build();
-        local.addListener(new Player.Listener() {
+        local = Playback.player(this);
+        errors = new Player.Listener() {
             @Override
             public void onPlayerError(PlaybackException error) {
                 android.util.Log.e("tv", "play", error);
@@ -84,7 +80,9 @@ public class PlayerActivity extends AppCompatActivity {
                     toast("Bu kanal açılamadı");
                 }
             }
-        });
+        };
+        local.addListener(errors);
+        startService(new Intent(this, PlaybackService.class));
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -94,7 +92,7 @@ public class PlayerActivity extends AppCompatActivity {
         view.setShowPreviousButton(false);
         root.addView(view);
 
-        LinearLayout top = new LinearLayout(this);
+        top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setBackgroundColor(0x99000000);
         top.setPadding(24, 8, 24, 8);
@@ -110,7 +108,7 @@ public class PlayerActivity extends AppCompatActivity {
         top.addView(route, new LinearLayout.LayoutParams(-2, -2));
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         view.setControllerVisibilityListener(
-                (PlayerView.ControllerVisibilityListener) top::setVisibility);
+                (PlayerView.ControllerVisibilityListener) visibility -> top.setVisibility(visibility));
         setContentView(root);
 
         try {
@@ -199,7 +197,39 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
-        if (local != null) local.pause();
+        // Ana ekrana dönünce ya da ekran kapanınca oynatma sürer; geri tuşu durdurur.
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (casting() || !local.getPlayWhenReady()
+                || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            return;
+        }
+        try {
+            enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9)).build());
+        } catch (Exception e) {
+            android.util.Log.e("tv", "pip", e);
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean small, Configuration config) {
+        super.onPictureInPictureModeChanged(small, config);
+        view.setUseController(!small);
+        if (small) top.setVisibility(View.GONE);
+        // Küçük pencere çarpıdan kapatıldı.
+        else if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) finish();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        index = Math.max(0, Math.min(intent.getIntExtra("index", 0), queue.size() - 1));
+        play();
     }
 
     @Override
@@ -209,7 +239,15 @@ public class PlayerActivity extends AppCompatActivity {
             cast.setSessionAvailabilityListener(null);
             cast.release();
         }
-        if (local != null) local.release();
+        if (local != null) {
+            local.removeListener(errors);
+            view.setPlayer(null);
+            if (isFinishing()) {
+                local.stop();
+                local.clearMediaItems();
+                stopService(new Intent(this, PlaybackService.class));
+            }
+        }
     }
 
     private Button button(String text, View.OnClickListener action) {

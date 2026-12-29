@@ -9,11 +9,13 @@ class Channel {
     final String group;
     final String url;
     final int kind;
+    final String logo;
 
-    Channel(String name, String group, String url, int kind) {
+    Channel(String name, String group, String url, int kind, String logo) {
         this.name = name;
         this.group = group;
         this.url = url;
         this.kind = kind;
+        this.logo = logo;
     }
 }

@@ -71,7 +71,10 @@ class Xtream {
                 url = stream("live", item.optString("stream_id"), "ts");
             }
             String group = names.get(item.optString("category_id"));
-            out.append("#EXTINF:-1 kind=\"").append(kind).append("\" group-title=\"")
+            String logo = item.optString(kind.equals("series") ? "cover" : "stream_icon");
+            out.append("#EXTINF:-1 tvg-logo=\"")
+                    .append(logo.equals("null") ? "" : oneLine(logo).replace("\"", "%22"))
+                    .append("\" kind=\"").append(kind).append("\" group-title=\"")
                     .append(oneLine(group == null ? "" : group).replace('"', '\''))
                     .append("\",").append(oneLine(item.optString("name")))
                     .append('\n').append(url).append('\n');
@@ -96,7 +99,7 @@ class Xtream {
                 String name = "S" + season + " B" + e.optString("episode_num") + " · "
                         + e.optString("title");
                 result.add(new Channel(name, series.name, stream("series", e.optString("id"),
-                        e.optString("container_extension", "mp4")), Channel.SERIES));
+                        e.optString("container_extension", "mp4")), Channel.SERIES, series.logo));
             }
         }
         return result;
