@@ -2,6 +2,7 @@ package com.tvoynatici.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -20,7 +21,7 @@ import java.util.Set;
 
 /** Liste dosyası, favoriler ve son izlenenler; hepsi yalnız telefonda. */
 class Store {
-    private static final int LIMIT = 40 * 1024 * 1024;
+    private static final int LIMIT = 80 * 1024 * 1024;
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("tv", Context.MODE_PRIVATE);
@@ -76,6 +77,35 @@ class Store {
             }
         }
         throw new IOException("Çok fazla yönlendirme");
+    }
+
+    /** source: "link", "xtream" ya da "file". */
+    static List<Channel> refresh(Context c) throws Exception {
+        SharedPreferences p = prefs(c);
+        String source = p.getString("source", "");
+        List<Channel> result;
+        if (source.equals("xtream")) {
+            String text = account(c).playlist();
+            result = save(c, new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+        } else if (source.equals("link")) {
+            result = download(c, p.getString("link", ""));
+        } else {
+            return load(c);
+        }
+        p.edit().putLong("fetched", System.currentTimeMillis()).apply();
+        return result;
+    }
+
+    static Xtream account(Context c) {
+        SharedPreferences p = prefs(c);
+        return new Xtream(p.getString("server", ""), p.getString("user", ""),
+                p.getString("pass", ""));
+    }
+
+    static void forget(Context c) {
+        prefs(c).edit().remove("source").remove("server").remove("user").remove("pass")
+                .remove("link").remove("fav").remove("recent").apply();
+        file(c).delete();
     }
 
     static Set<String> favorites(Context c) {
