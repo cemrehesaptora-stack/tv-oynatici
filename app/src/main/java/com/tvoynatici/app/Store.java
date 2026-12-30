@@ -124,6 +124,34 @@ class Store {
         edit.apply();
     }
 
+    /** Canlı kanal en az bir dakika izlenince not edilir; yalnız bu telefonda kalır. */
+    static void habit(Context c, String url) {
+        try {
+            JSONArray old = new JSONArray(prefs(c).getString("habit", "[]"));
+            JSONArray out = new JSONArray();
+            for (int i = Math.max(0, old.length() - 299); i < old.length(); i++) out.put(old.get(i));
+            out.put(new JSONObject().put("t", System.currentTimeMillis()).put("u", url));
+            prefs(c).edit().putString("habit", out.toString()).apply();
+        } catch (JSONException e) {
+            android.util.Log.e("tv", "habit", e);
+        }
+    }
+
+    static String suggestion(Context c) {
+        try {
+            JSONArray saved = new JSONArray(prefs(c).getString("habit", "[]"));
+            long[] times = new long[saved.length()];
+            String[] urls = new String[saved.length()];
+            for (int i = 0; i < times.length; i++) {
+                times[i] = saved.getJSONObject(i).getLong("t");
+                urls[i] = saved.getJSONObject(i).getString("u");
+            }
+            return Match.habit(times, urls, System.currentTimeMillis());
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
     static Set<String> favorites(Context c) {
         return new HashSet<>(prefs(c).getStringSet("fav", new HashSet<>()));
     }

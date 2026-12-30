@@ -43,13 +43,20 @@ import androidx.mediarouter.app.MediaRouteButton;
 import com.google.android.gms.cast.framework.CastButtonFactory;
 import com.google.android.gms.cast.framework.CastContext;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 
 public class PlayerActivity extends AppCompatActivity {
     /** Listede görünen kanallar; ileri/geri bunların içinde dolaşır. */
     static List<Channel> queue = new ArrayList<>();
 
+    /** Yedek yayın aranan liste. */
+    static List<Channel> all = new ArrayList<>();
+
     private int index;
+    private Channel backup;
+    private final Set<String> tried = new HashSet<>();
     private ExoPlayer local;
     private CastPlayer cast;
     private PlayerView view;
@@ -62,6 +69,12 @@ public class PlayerActivity extends AppCompatActivity {
     private TextView hint;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideHint = () -> hint.setVisibility(View.GONE);
+    private final Runnable stalled = () -> {
+        if (local.getPlayWhenReady() && local.getPlaybackState() == Player.STATE_BUFFERING) rescue();
+    };
+    private final Runnable note = () -> {
+        if ((casting() ? cast : local).isPlaying()) Store.habit(this, queue.get(index).url);
+    };
     private final Runnable remember = new Runnable() {
         @Override
         public void run() {
@@ -90,18 +103,25 @@ public class PlayerActivity extends AppCompatActivity {
         local = Playback.player(this);
         errors = new Player.Listener() {
             @Override
+            public void onPlaybackStateChanged(int playbackState) {
+                if (playbackState == Player.STATE_BUFFERING) watchStall();
+                else handler.removeCallbacks(stalled);
+            }
+
+            @Override
             public void onPlayerError(PlaybackException error) {
                 android.util.Log.e("tv", "play", error);
                 // Uzantısız yayınlar çoğunlukla HLS'tir; bir kez öyle dene.
                 if (!triedHls) {
                     triedHls = true;
                     start(local, MimeTypes.APPLICATION_M3U8, current().url);
-                } else {
+                } else if (!rescue()) {
                     toast("Bu kanal açılamadı");
                 }
             }
         };
         local.addListener(errors);
+        if (local.getPlaybackState() == Player.STATE_BUFFERING) watchStall();
         startService(new Intent(this, PlaybackService.class));
 
         FrameLayout root = new FrameLayout(this);
@@ -168,7 +188,32 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private Channel current() {
-        return queue.get(index);
+        return backup != null ? backup : queue.get(index);
+    }
+
+    /** Canlı yayın 12 saniye takılı kalırsa yedeğe geç. */
+    private void watchStall() {
+        handler.removeCallbacks(stalled);
+        handler.postDelayed(stalled, 12_000);
+    }
+
+    /** Aynı kanalın denenmemiş başka kopyası varsa ona geçer. */
+    private boolean rescue() {
+        if (casting() || current().kind != Channel.LIVE) return false;
+        tried.add(current().url);
+        for (Channel ch : Match.backups(all, queue.get(index))) {
+            if (tried.contains(ch.url)) continue;
+            backup = ch;
+            show("🛟 Yedek yayın: " + ch.name);
+            play();
+            return true;
+        }
+        return false;
+    }
+
+    private void forgetBackup() {
+        backup = null;
+        tried.clear();
     }
 
     private boolean casting() {
@@ -181,7 +226,11 @@ public class PlayerActivity extends AppCompatActivity {
         savePosition();
         playing = ch;
         showGuide(ch);
-        Store.watched(this, ch);
+        // Son oynatılanlarda listeden seçtiğin kanal kalır, yedeği değil.
+        Store.watched(this, queue.get(index));
+        handler.removeCallbacks(stalled);
+        handler.removeCallbacks(note);
+        if (ch.kind == Channel.LIVE) handler.postDelayed(note, 60_000);
         String path = ch.url.split("\\?")[0].toLowerCase();
         String type = path.endsWith(".m3u8") ? MimeTypes.APPLICATION_M3U8
                 : path.endsWith(".mpd") ? MimeTypes.APPLICATION_MPD
@@ -358,6 +407,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void step(int by) {
+        forgetBackup();
         index = (index + by + queue.size()) % queue.size();
         play();
     }
@@ -414,6 +464,7 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        forgetBackup();
         index = Math.max(0, Math.min(intent.getIntExtra("index", 0), queue.size() - 1));
         play();
     }

@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.Callable;
 
@@ -55,6 +57,9 @@ public class MainActivity extends AppCompatActivity {
     private int kind;
     private LinearLayout recentBox;
     private LinearLayout recentRow;
+    private LinearLayout actions;
+    private Button childButton;
+    private Button suggest;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -73,11 +78,22 @@ public class MainActivity extends AppCompatActivity {
         update = button("⬇️ Yeni sürüm hazır, indir", v -> open(Update.download()));
         update.setVisibility(View.GONE);
         root.addView(update);
-        LinearLayout actions = new LinearLayout(this);
+        actions = new LinearLayout(this);
         actions.addView(button("➕ Liste ekle", v -> chooseSource()),
                 new LinearLayout.LayoutParams(0, -2, 1));
         actions.addView(button("🔄 Yenile", v -> load(() -> Store.refresh(this), true)));
         root.addView(actions);
+        LinearLayout extras = new LinearLayout(this);
+        extras.addView(button("🎤 Sesle aç", v -> listen()),
+                new LinearLayout.LayoutParams(0, -2, 1));
+        extras.addView(button("🎲 Şansıma", v -> surprise()),
+                new LinearLayout.LayoutParams(0, -2, 1));
+        childButton = button("👶 Çocuk", v -> childMode());
+        extras.addView(childButton, new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(extras);
+        suggest = button("", null);
+        suggest.setVisibility(View.GONE);
+        root.addView(suggest);
 
         LinearLayout kinds = new LinearLayout(this);
         String[] labels = {"Canlı TV", "Filmler", "Diziler"};
@@ -145,12 +161,9 @@ public class MainActivity extends AppCompatActivity {
         // Uzun listede sağ kenardan sürükleyerek hızlı kaydırma.
         list.setFastScrollEnabled(true);
         list.setFastScrollAlwaysVisible(true);
-        list.setOnItemClickListener((p, v, i, id) -> {
-            Channel ch = shown.get(i);
-            if (ch.url.startsWith("xtream-series://")) openSeries(ch);
-            else play(shown, i);
-        });
+        list.setOnItemClickListener((p, v, i, id) -> open(shown, i));
         list.setOnItemLongClickListener((p, v, i, id) -> {
+            if (child()) return true;
             toast(Store.toggleFavorite(this, shown.get(i).url)
                     ? "Favorilere eklendi" : "Favorilerden çıkarıldı");
             filter();
@@ -158,6 +171,7 @@ public class MainActivity extends AppCompatActivity {
         });
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        applyChildMode();
 
         load(() -> Store.load(this), false);
         // Liste bir günden eskiyse arka planda tazelenir.
@@ -176,10 +190,11 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         filter();
         fillRecent();
+        fillSuggestion();
         new Thread(() -> {
             Update.check(this);
             runOnUiThread(() -> update.setVisibility(
-                    Update.available(this) ? View.VISIBLE : View.GONE));
+                    Update.available(this) && !child() ? View.VISIBLE : View.GONE));
         }).start();
     }
 
@@ -278,6 +293,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == 3 && result == RESULT_OK && data != null) {
+            List<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (said != null && !said.isEmpty()) heard(said);
+        }
         if (code != 2 || result != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         load(() -> {
@@ -314,7 +333,124 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
+    private void open(List<Channel> list, int i) {
+        Channel ch = list.get(i);
+        if (ch.url.startsWith("xtream-series://")) openSeries(ch);
+        else play(list, i);
+    }
+
+    private boolean child() {
+        return Store.prefs(this).getBoolean("child", false);
+    }
+
+    /** Çocuk modunda yalnız favoriler. */
+    private List<Channel> visible() {
+        if (!child()) return channels;
+        Set<String> favorites = Store.favorites(this);
+        List<Channel> list = new ArrayList<>();
+        for (Channel ch : channels) if (favorites.contains(ch.url)) list.add(ch);
+        return list;
+    }
+
+    private void listen() {
+        Intent ask = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Hangi kanal? Örneğin: spor kanalı aç");
+        try {
+            startActivityForResult(ask, 3);
+        } catch (Exception e) {
+            toast("Bu telefonda sesle arama yok");
+        }
+    }
+
+    private void heard(List<String> options) {
+        List<Channel> from = visible();
+        for (String text : options) {
+            List<Channel> found = Match.search(from, text);
+            if (!found.isEmpty()) {
+                toast("🎤 " + found.get(0).name);
+                open(found, 0);
+                return;
+            }
+        }
+        toast("Bulunamadı: " + options.get(0));
+    }
+
+    private void surprise() {
+        Set<String> favorites = Store.favorites(this);
+        List<Channel> pool = new ArrayList<>();
+        for (Channel ch : shown) if (favorites.contains(ch.url)) pool.add(ch);
+        if (pool.isEmpty()) pool.addAll(shown);
+        if (pool.isEmpty()) {
+            toast("Seçilecek bir şey yok");
+            return;
+        }
+        int i = new Random().nextInt(pool.size());
+        toast("🎲 " + pool.get(i).name);
+        open(pool, i);
+    }
+
+    private void fillSuggestion() {
+        String url = child() ? null : Store.suggestion(this);
+        suggest.setVisibility(View.GONE);
+        if (url == null) return;
+        for (Channel ch : channels) {
+            if (!ch.url.equals(url)) continue;
+            suggest.setText("✨ Bu saatte genelde: " + ch.name + "  ▶");
+            suggest.setOnClickListener(v -> {
+                List<Channel> one = new ArrayList<>();
+                one.add(ch);
+                play(one, 0);
+            });
+            suggest.setVisibility(View.VISIBLE);
+            return;
+        }
+    }
+
+    private void childMode() {
+        boolean on = child();
+        if (!on && Store.favorites(this).isEmpty()) {
+            toast("Önce çocuğun izleyeceği kanallara basılı tutup ⭐ ekle");
+            return;
+        }
+        EditText pin = new EditText(this);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setHint("4 rakamlı şifre");
+        new AlertDialog.Builder(this)
+                .setTitle(on ? "Çocuk modundan çık" : "Çocuk modu: sadece ⭐ kanallar")
+                .setView(pin)
+                .setPositiveButton(on ? "Çık" : "Aç", (d, w) -> {
+                    String code = pin.getText().toString();
+                    if (on && !code.equals(Store.prefs(this).getString("pin", ""))) {
+                        toast("Şifre yanlış");
+                        return;
+                    }
+                    if (!on && code.length() != 4) {
+                        toast("Şifre 4 rakam olmalı");
+                        return;
+                    }
+                    Store.prefs(this).edit().putBoolean("child", !on).putString("pin", code).apply();
+                    search.setText("");
+                    applyChildMode();
+                    fillGroups();
+                    fillRecent();
+                    fillSuggestion();
+                })
+                .setNegativeButton("Vazgeç", null)
+                .show();
+    }
+
+    private void applyChildMode() {
+        boolean on = child();
+        actions.setVisibility(on ? View.GONE : View.VISIBLE);
+        childButton.setText(on ? "🔒 Çık" : "👶 Çocuk");
+        if (on) update.setVisibility(View.GONE);
+    }
+
     private void play(List<Channel> list, int i) {
+        PlayerActivity.all = visible();
         PlayerActivity.queue = new ArrayList<>(list);
         startActivity(new Intent(this, PlayerActivity.class).putExtra("index", i));
     }
@@ -333,6 +469,7 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     channels = result;
                     fillGroups();
+                    fillSuggestion();
                     if (announce) toast(result.size() + " içerik yüklendi");
                 });
             } catch (Exception e) {
@@ -349,7 +486,7 @@ public class MainActivity extends AppCompatActivity {
         Set<String> names = new LinkedHashSet<>();
         names.add(ALL);
         names.add(FAVORITES);
-        for (Channel ch : channels) if (ch.kind == kind) names.add(ch.group);
+        for (Channel ch : visible()) if (ch.kind == kind) names.add(ch.group);
         groups.clear();
         groups.addAll(names);
         group.setSelection(0);
@@ -362,7 +499,7 @@ public class MainActivity extends AppCompatActivity {
         String text = search.getText().toString().trim().toLowerCase(TR);
         Set<String> favorites = Store.favorites(this);
         shown.clear();
-        for (Channel ch : channels) {
+        for (Channel ch : visible()) {
             boolean in = selected.equals(ALL)
                     || (selected.equals(FAVORITES) ? favorites.contains(ch.url)
                     : ch.group.equals(selected));
@@ -400,7 +537,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void fillRecent() {
-        List<Channel> recent = Store.recent(this);
+        List<Channel> recent = child() ? new ArrayList<>() : Store.recent(this);
         recentBox.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
         recentRow.removeAllViews();
         for (int i = 0; i < recent.size(); i++) {
