@@ -110,6 +110,20 @@ class Store {
         file(c).delete();
     }
 
+    /** Film ve bölümlerde kalınan yer (ms); yoksa 0. */
+    static long position(Context c, String url) {
+        return c.getSharedPreferences("resume", Context.MODE_PRIVATE).getLong(url, 0);
+    }
+
+    /** Baştaki ilk 10 saniye ve sona yakın kısım saklanmaz. */
+    static void position(Context c, String url, long at, long length) {
+        android.content.SharedPreferences.Editor edit =
+                c.getSharedPreferences("resume", Context.MODE_PRIVATE).edit();
+        if (at < 10_000 || length > 0 && at > length * 95 / 100) edit.remove(url);
+        else edit.putLong(url, at);
+        edit.apply();
+    }
+
     static Set<String> favorites(Context c) {
         return new HashSet<>(prefs(c).getStringSet("fav", new HashSet<>()));
     }

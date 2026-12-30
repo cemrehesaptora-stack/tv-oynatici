@@ -1,11 +1,15 @@
 package com.tvoynatici.app;
 
+import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -103,6 +107,35 @@ class Xtream {
             }
         }
         return result;
+    }
+
+    /** Canlı kanalda şu anki ve sıradaki program; sağlayıcı vermiyorsa boş. */
+    String guide(Channel channel) throws IOException, JSONException {
+        String prefix = server + "/live/" + encode(user) + "/" + encode(password) + "/";
+        if (!channel.url.startsWith(prefix)) return "";
+        String id = channel.url.substring(prefix.length()).replaceFirst("\\..*$", "");
+        Object reply = call("get_short_epg&limit=2&stream_id=" + encode(id));
+        JSONArray list = reply instanceof JSONObject
+                ? ((JSONObject) reply).optJSONArray("epg_listings") : null;
+        if (list == null) return "";
+        SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.getDefault());
+        long now = System.currentTimeMillis() / 1000;
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < list.length() && i < 2; i++) {
+            JSONObject e = list.getJSONObject(i);
+            String name;
+            try {
+                name = new String(Base64.decode(e.optString("title"), Base64.DEFAULT), "UTF-8");
+            } catch (IllegalArgumentException bad) {
+                name = e.optString("title");
+            }
+            long start = e.optLong("start_timestamp");
+            if (text.length() > 0) text.append('\n');
+            text.append(start <= now ? "Şimdi: " : "Sonra: ");
+            if (start > 0) text.append(clock.format(new Date(start * 1000))).append(' ');
+            text.append(oneLine(name));
+        }
+        return text.toString();
     }
 
     private String stream(String kind, String id, String extension) throws IOException {

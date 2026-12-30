@@ -5,6 +5,14 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import androidx.appcompat.app.AlertDialog;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import android.util.Rational;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -49,6 +57,18 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean triedHls;
     private LinearLayout top;
     private Player.Listener errors;
+    private Channel playing;
+    private TextView guide;
+    private TextView hint;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable hideHint = () -> hint.setVisibility(View.GONE);
+    private final Runnable remember = new Runnable() {
+        @Override
+        public void run() {
+            savePosition();
+            handler.postDelayed(this, 5000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -101,16 +121,36 @@ public class PlayerActivity extends AppCompatActivity {
         title.setTextColor(Color.WHITE);
         title.setTextSize(16);
         title.setMaxLines(2);
-        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        guide = new TextView(this);
+        guide.setTextColor(0xFFCCCCCC);
+        guide.setTextSize(13);
+        guide.setVisibility(View.GONE);
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        names.addView(title);
+        names.addView(guide);
+        top.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(button("⏮", v -> step(-1)));
         top.addView(button("⏭", v -> step(1)));
         top.addView(button("HD", v -> quality()));
+        top.addView(button("⛶", v -> aspect()));
+        top.addView(button("⏰", v -> sleepTimer()));
         MediaRouteButton route = new MediaRouteButton(this);
         top.addView(route, new LinearLayout.LayoutParams(-2, -2));
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         view.setControllerVisibilityListener(
                 (PlayerView.ControllerVisibilityListener) visibility -> top.setVisibility(visibility));
+        hint = new TextView(this);
+        hint.setTextColor(Color.WHITE);
+        hint.setTextSize(20);
+        hint.setPadding(40, 20, 40, 20);
+        hint.setBackgroundColor(0xB3000000);
+        hint.setVisibility(View.GONE);
+        root.addView(hint, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        view.setResizeMode(Store.prefs(this).getInt("aspect", AspectRatioFrameLayout.RESIZE_MODE_FIT));
+        gestures();
         setContentView(root);
+        handler.postDelayed(remember, 5000);
 
         try {
             CastButtonFactory.setUpMediaRouteButton(getApplicationContext(), route);
@@ -138,6 +178,9 @@ public class PlayerActivity extends AppCompatActivity {
     private void play() {
         Channel ch = current();
         triedHls = false;
+        savePosition();
+        playing = ch;
+        showGuide(ch);
         Store.watched(this, ch);
         String path = ch.url.split("\\?")[0].toLowerCase();
         String type = path.endsWith(".m3u8") ? MimeTypes.APPLICATION_M3U8
@@ -161,6 +204,147 @@ public class PlayerActivity extends AppCompatActivity {
             title.setText(ch.name);
             start(local, type, ch.url);
         }
+        long at = ch.kind == Channel.LIVE ? 0 : Store.position(this, ch.url);
+        if (at > 0) {
+            (casting() ? cast : local).seekTo(at);
+            show("▶ Kaldığın yerden");
+        }
+    }
+
+    private void savePosition() {
+        Player p = casting() ? cast : local;
+        if (playing == null || playing.kind == Channel.LIVE || p == null
+                || p.getPlaybackState() == Player.STATE_IDLE || p.getCurrentMediaItem() == null) {
+            return;
+        }
+        long length = p.getDuration() == C.TIME_UNSET ? 0 : p.getDuration();
+        if (p.getPlaybackState() == Player.STATE_ENDED) Store.position(this, playing.url, 0, 0);
+        else if (p.getCurrentPosition() > 0) {
+            Store.position(this, playing.url, p.getCurrentPosition(), length);
+        }
+    }
+
+    private void showGuide(Channel ch) {
+        guide.setVisibility(View.GONE);
+        Xtream account = Store.account(this);
+        if (account == null || ch.kind != Channel.LIVE) return;
+        new Thread(() -> {
+            try {
+                String text = account.guide(ch);
+                runOnUiThread(() -> {
+                    if (playing != ch || text.isEmpty()) return;
+                    guide.setText(text);
+                    guide.setVisibility(View.VISIBLE);
+                });
+            } catch (Exception e) {
+                android.util.Log.e("tv", "epg", e);
+            }
+        }).start();
+    }
+
+    private void aspect() {
+        int mode = view.getResizeMode();
+        String name;
+        if (mode == AspectRatioFrameLayout.RESIZE_MODE_FIT) {
+            mode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
+            name = "Büyüt (kenarlar kırpılır)";
+        } else if (mode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+            mode = AspectRatioFrameLayout.RESIZE_MODE_FILL;
+            name = "Ekrana yay";
+        } else {
+            mode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
+            name = "Sığdır";
+        }
+        view.setResizeMode(mode);
+        Store.prefs(this).edit().putInt("aspect", mode).apply();
+        show(name);
+    }
+
+    private void sleepTimer() {
+        int[] minutes = {0, 15, 30, 60, 90};
+        String[] names = {"Kapalı", "15 dakika", "30 dakika", "60 dakika", "90 dakika"};
+        int left = Playback.sleepMinutesLeft();
+        new AlertDialog.Builder(this)
+                .setTitle(left > 0 ? "Uyku zamanlayıcısı (" + left + " dk kaldı)" : "Uyku zamanlayıcısı")
+                .setItems(names, (dialog, i) -> {
+                    ExoPlayer player = local;
+                    CastPlayer tv = cast;
+                    Playback.sleep(minutes[i], () -> {
+                        player.pause();
+                        if (tv != null && tv.isCastSessionAvailable()) tv.pause();
+                    });
+                    show(minutes[i] == 0 ? "Zamanlayıcı kapalı" : names[i] + " sonra duracak");
+                })
+                .show();
+    }
+
+    /** Sağda dikey kaydırma ses, solda parlaklık, canlı yayında yana kaydırma kanal. */
+    private void gestures() {
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        int slop = ViewConfiguration.get(this).getScaledTouchSlop() * 2;
+        view.setOnTouchListener(new View.OnTouchListener() {
+            private float x, y, base;
+            private int mode; // 0 belli değil, 1 dikey, 2 yatay, 3 yok say
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                float dx = event.getX() - x, dy = event.getY() - y;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        x = event.getX();
+                        y = event.getY();
+                        // Ekran kenarındaki sistem hareketlerine karışma.
+                        mode = y < v.getHeight() * 0.08f || y > v.getHeight() * 0.92f ? 3 : 0;
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (mode == 0 && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
+                            mode = Math.abs(dy) > Math.abs(dx) ? 1 : 2;
+                            if (mode == 1) {
+                                base = x > v.getWidth() / 2f
+                                        ? audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                        / (float) audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                        : brightness();
+                            }
+                        }
+                        if (mode == 1) {
+                            float level = Math.max(0, Math.min(1, base - dy / (v.getHeight() * 0.7f)));
+                            if (x > v.getWidth() / 2f) {
+                                int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(level * max), 0);
+                                show("🔊 %" + Math.round(level * 100));
+                            } else {
+                                WindowManager.LayoutParams window = getWindow().getAttributes();
+                                window.screenBrightness = Math.max(0.02f, level);
+                                getWindow().setAttributes(window);
+                                show("☀ %" + Math.round(level * 100));
+                            }
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (mode == 0) v.performClick();
+                        else if (mode == 2 && current().kind == Channel.LIVE
+                                && Math.abs(dx) > v.getWidth() * 0.2f) {
+                            step(dx < 0 ? 1 : -1);
+                            show(current().name);
+                        }
+                        break;
+                }
+                return true;
+            }
+        });
+    }
+
+    private float brightness() {
+        float now = getWindow().getAttributes().screenBrightness;
+        if (now >= 0) return now;
+        return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255f;
+    }
+
+    private void show(String text) {
+        hint.setText(text);
+        hint.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideHint);
+        handler.postDelayed(hideHint, 1200);
     }
 
     private void start(Player player, String type, String url) {
@@ -198,6 +382,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        savePosition();
         // Ana ekrana dönünce ya da ekran kapanınca oynatma sürer; geri tuşu durdurur.
     }
 
@@ -236,6 +421,9 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        handler.removeCallbacksAndMessages(null);
+        savePosition();
+        if (isFinishing()) Playback.sleep(0, null);
         if (cast != null) {
             cast.setSessionAvailabilityListener(null);
             cast.release();
